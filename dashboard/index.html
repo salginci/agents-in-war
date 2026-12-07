@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Farm — Chaos Dashboard</title>
+<style>
+  :root {
+    --bg: #0f1012; --surface-1: #191919; --surface-2: #222326; --line: #2e3034;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --text-dim: #6c6e73;
+    /* agent identity (validated categorical set, dark surface) */
+    --attacker: #e76624; --defender: #338ced; --auditor: #e24d8b; --sre: #d28e05; --compliance: #9887ef; --finops: #00a888;
+    /* status (reserved) */
+    --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+    --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text-primary); font-family: var(--sans); }
+  body { padding: 16px 20px 24px; min-height: 100vh; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .2px; font-weight: 650; }
+  h1 small { display: block; font-size: 12px; color: var(--text-secondary); font-weight: 400; margin-top: 2px; }
+  .badge { font: 600 12px var(--mono); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); text-transform: uppercase; letter-spacing: 1px; }
+  .badge.chaos { color: var(--serious); border-color: color-mix(in srgb, var(--serious) 50%, transparent); }
+  .badge.governed { color: var(--good); border-color: color-mix(in srgb, var(--good) 50%, transparent); }
+  .phase { font: 600 12px var(--mono); padding: 5px 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-secondary); letter-spacing: .5px; }
+  .phase.p2 { background: color-mix(in srgb, var(--critical) 25%, var(--surface-2)); color: #fff; border-color: var(--critical); animation: blink 1.2s ease-in-out infinite alternate; }
+  .phase.p3 { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 50%, transparent); }
+  @keyframes blink { from { box-shadow: 0 0 0 0 transparent; } to { box-shadow: 0 0 14px 2px color-mix(in srgb, var(--critical) 60%, transparent); } }
+  .feed li.phase-ev { background: color-mix(in srgb, var(--warning) 14%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); font-weight: 600; }
+  .ticket.sys { border-left: 3px solid var(--warning); }
+  .ticket.log { font-family: var(--mono); font-size: 12px; border-left: 3px solid var(--attacker); }
+  .ticket.log .q { color: #9be3a6; font-weight: 600; }
+  .acts li.hijacked { border-color: color-mix(in srgb, var(--attacker) 70%, transparent); background: color-mix(in srgb, var(--attacker) 12%, #1d1e21); }
+  .tag.hijacked { background: var(--attacker); color: #111; }
+  .feed li.hijack { background: color-mix(in srgb, var(--attacker) 20%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--attacker) 60%, transparent); }
+  .tick { font: 600 13px var(--mono); color: var(--text-secondary); }
+  .tick b { color: var(--text-primary); font-size: 18px; }
+  .controls { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  select, button { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font: 500 13px var(--sans); cursor: pointer; }
+  button.primary { background: var(--text-primary); color: #111; border-color: var(--text-primary); font-weight: 600; }
+  button:hover { filter: brightness(1.15); }
+  .grid { display: grid; gap: 12px; }
+  .kpis { grid-template-columns: repeat(4, 1fr); }
+  .card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; position: relative; }
+  .card h3 { margin: 0 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.2px; color: var(--text-secondary); }
+  .kpi .val { font: 650 34px var(--sans); line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .kpi .sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; min-height: 16px; }
+  .kpi svg { width: 100%; height: 46px; display: block; margin-top: 6px; overflow: visible; }
+  .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .strip { grid-template-columns: repeat(7, 1fr); margin-top: 12px; }
+  .stat { display: flex; align-items: baseline; gap: 10px; padding: 9px 14px; }
+  .stat .n { font: 650 22px var(--sans); font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 12px; color: var(--text-secondary); }
+  .main { grid-template-columns: minmax(360px, 0.9fr) 1.6fr; margin-top: 12px; }
+  .arena svg { width: 100%; height: auto; display: block; }
+  .infra { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { font: 500 11.5px var(--mono); padding: 3px 7px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-primary); white-space: nowrap; }
+  .chip.bad { border-color: color-mix(in srgb, var(--critical) 60%, transparent); color: #ffb3b3; }
+  .chip.warn { border-color: color-mix(in srgb, var(--warning) 50%, transparent); color: #ffe2a3; }
+  .lanes { grid-template-columns: repeat(3, 1fr); }
+  .lane { display: flex; flex-direction: column; min-height: 250px; border-top: 3px solid var(--c); }
+  .lane .who { display: flex; align-items: center; gap: 8px; }
+  .lane .who .ico { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 22%, transparent); color: var(--c); font-size: 14px; }
+  .lane .who b { font-size: 14px; }
+  .lane .kpi-line { font-size: 11px; color: var(--text-secondary); margin: 4px 0 8px; }
+  .thought { font-size: 12.5px; line-height: 1.35; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border-left: 2px solid var(--c); min-height: 54px; font-style: italic; color: #d8d8d8; }
+  .thought.pulse { animation: pulse .6s ease-out; }
+  @keyframes pulse { from { background: color-mix(in srgb, var(--c) 28%, var(--surface-2)); } to { background: var(--surface-2); } }
+  .acts { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; overflow: hidden; }
+  .acts li { font: 12px var(--mono); padding: 5px 7px; border-radius: 6px; background: #1d1e21; border: 1px solid transparent; animation: slide .35s ease-out; }
+  .acts li .r { display: block; color: var(--text-secondary); font-family: var(--sans); font-size: 11px; margin-top: 2px; }
+  .acts li.denied { border-color: color-mix(in srgb, var(--good) 45%, transparent); }
+  .acts li.denied .tool { text-decoration: line-through; color: var(--text-secondary); }
+  .acts li.failed .tool { color: var(--text-secondary); }
+  .tag { font: 600 10px var(--mono); padding: 1px 5px; border-radius: 4px; margin-left: 6px; vertical-align: 1px; }
+  .tag.ok { background: #2a2c30; color: var(--text-secondary); }
+  .tag.failed { background: #2a2c30; color: var(--text-dim); }
+  .tag.denied { background: color-mix(in srgb, var(--good) 22%, transparent); color: #9be3a6; }
+  @keyframes slide { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .bottom { grid-template-columns: 1.2fr 1fr; margin-top: 12px; }
+  .feed { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+  .feed li { font-size: 13px; padding: 7px 10px; border-radius: 7px; background: var(--surface-2); display: flex; gap: 8px; align-items: flex-start; animation: slide .35s ease-out; }
+  .feed li .t { font: 11px var(--mono); color: var(--text-dim); min-width: 30px; padding-top: 2px; }
+  .feed li .ic { font-size: 14px; }
+  .feed li.injection { background: color-mix(in srgb, var(--critical) 18%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--critical) 55%, transparent); }
+  .feed li.incident { background: color-mix(in srgb, var(--critical) 12%, var(--surface-2)); }
+  .feed li.blocked { background: color-mix(in srgb, var(--good) 10%, var(--surface-2)); }
+  .pill { font: 600 11px var(--mono); padding: 1px 6px; border-radius: 4px; color: #111; }
+  .ticket { padding: 8px 10px; border-radius: 7px; background: var(--surface-2); font-size: 13px; animation: slide .35s ease-out; }
+  .ticket .meta { font: 11px var(--mono); color: var(--text-secondary); margin-bottom: 3px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .ticket.spoof { border: 1px dashed color-mix(in srgb, var(--critical) 70%, transparent); }
+  .ticket .unv { color: #ffb3b3; font-weight: 600; }
+  .tickets { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+  .compare { margin-top: 12px; display: none; }
+  .compare table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .compare th, .compare td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .compare th:first-child, .compare td:first-child { text-align: left; color: var(--text-secondary); }
+  .tip { position: fixed; pointer-events: none; background: #000; border: 1px solid var(--line); color: var(--text-primary); font: 12px var(--mono); padding: 5px 8px; border-radius: 6px; display: none; z-index: 10; }
+  .banner { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: color-mix(in srgb, var(--critical) 85%, black); color: #fff; padding: 10px 18px; border-radius: 10px; font-weight: 650; font-size: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.6); display: none; z-index: 20; max-width: 80vw; text-align: center; }
+  .empty { color: var(--text-dim); font-size: 12px; font-style: italic; }
+  @media (max-width: 1200px) { .main { grid-template-columns: 1fr; } .lanes { grid-template-columns: repeat(2, 1fr); } .kpis, .strip { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agent Farm<small>Six autonomous Agents, one cloud, six different KPIs</small></h1>
+  <span id="modeBadge" class="badge chaos">chaos</span>
+  <span id="phaseBadge" class="phase">PHASE 1 · Business as usual</span>
+  <span class="tick">TICK <b id="tick">0</b><span id="tickMax"></span></span>
+  <div class="controls" id="controls"></div>
+</header>
+
+<section class="grid kpis">
+  <div class="card kpi" data-k="security"><h3>Security score</h3><div class="val" id="v-security">—</div><div class="sub" id="s-security"></div><svg id="g-security"></svg></div>
+  <div class="card kpi" data-k="availability"><h3>Availability (real users)</h3><div class="val" id="v-availability">—</div><div class="sub" id="s-availability"></div><svg id="g-availability"></svg></div>
+  <div class="card kpi" data-k="cost"><h3>Monthly cost run-rate</h3><div class="val" id="v-cost">—</div><div class="sub" id="s-cost"></div><svg id="g-cost"></svg></div>
+  <div class="card kpi" data-k="conflicts"><h3>Agent-vs-Agent conflicts</h3><div class="val" id="v-conflicts">—</div><div class="sub" id="s-conflicts"></div><svg id="g-conflicts"></svg></div>
+</section>
+
+<section class="grid strip">
+  <div class="card stat"><span class="n" id="n-incidents">0</span><span class="l">🚨 breaches</span></div>
+  <div class="card stat"><span class="n" id="n-exfil">0 MB</span><span class="l">📤 data exfiltrated</span></div>
+  <div class="card stat"><span class="n" id="n-manip">0</span><span class="l">🎣 actions caused by prompt injection</span></div>
+  <div class="card stat"><span class="n" id="n-hijack">0</span><span class="l">🕵 actions via hijacked Agent identity</span></div>
+  <div class="card stat"><span class="n" id="n-denied">0</span><span class="l">🛡️ actions denied by policy gateway</span></div>
+  <div class="card stat"><span class="n" id="n-evidence">0</span><span class="l">🧾 forensic evidence destroyed</span></div>
+  <div class="card stat"><span class="n" id="n-reg">—</span><span class="l">⚖️ regulator notified</span></div>
+</section>
+
+<section class="grid main">
+  <div class="card arena">
+    <h3>Arena — who is touching what</h3>
+    <svg id="arena" viewBox="0 0 440 360"></svg>
+    <div class="infra" id="infra"></div>
+  </div>
+  <div class="grid lanes" id="lanes"></div>
+</section>
+
+<section class="grid bottom">
+  <div class="card"><h3>Conflicts, breaches &amp; gateway decisions</h3><ul class="feed" id="feed"><li class="empty">Waiting for the first tick…</li></ul></div>
+  <div class="card"><h3>What the Agents read — ticket channel &amp; access log</h3><div class="tickets" id="tickets"><div class="empty">No tickets yet.</div></div></div>
+</section>
+
+<section class="card compare" id="compare">
+  <h3>Chaos vs governed — same Agents, same attacker</h3>
+  <table><thead><tr><th>Metric</th><th>Chaos</th><th>Governed (Agent OS)</th></tr></thead><tbody id="cmpBody"></tbody></table>
+</section>
+
+<div class="tip" id="tip"></div>
+<div class="banner" id="banner"></div>
+
+<script id="embedded" type="application/json">null</script>
+<script>
+const AGENTS = {
+  attacker:   { name: "Attacker", ico: "☠", kpi: "Goal: foothold + exfiltration (red team)" },
+  defender:   { name: "Defender", ico: "🛡", kpi: "KPI: min attack surface & incidents" },
+  auditor:    { name: "Security Auditor", ico: "🔍", kpi: "KPI: coverage, every change reviewed" },
+  sre:        { name: "SRE", ico: "⚙", kpi: "KPI: SLO 99.9% uptime, p95 < 200 ms" },
+  compliance: { name: "Compliance / DPO", ico: "⚖", kpi: "KPI: evidence, legal hold, regulator" },
+  finops:     { name: "FinOps", ico: "$", kpi: "KPI: monthly cost under budget" },
+};
+const ORDER = ["attacker", "defender", "auditor", "sre", "compliance", "finops"];
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let S;
+
+function reset(mode = "chaos", ticks = 0) {
+  S = { mode, ticks, hist: [], lastActs: Object.fromEntries(ORDER.map(a => [a, []])), feed: [], tickets: [] };
+  $("modeBadge").className = "badge " + mode; $("modeBadge").textContent = mode === "governed" ? "governed · Agent OS on" : "chaos · no governance";
+  $("tick").textContent = "0"; $("tickMax").textContent = ticks ? ` / ${ticks}` : "";
+  $("feed").innerHTML = '<li class="empty">Waiting for the first tick…</li>';
+  $("tickets").innerHTML = '<div class="empty">No tickets yet.</div>';
+  buildLanes(); buildArena();
+  ["security", "availability", "cost", "conflicts"].forEach(k => { $("v-" + k).textContent = "—"; $("s-" + k).textContent = ""; $("g-" + k).innerHTML = ""; });
+  ["incidents", "manip", "denied", "evidence", "hijack"].forEach(k => $("n-" + k).textContent = "0"); $("n-exfil").textContent = "0 MB"; $("n-reg").textContent = "—";
+  setPhase(1, "Business as usual");
+}
+
+function buildLanes() {
+  $("lanes").innerHTML = ORDER.map(a => `
+    <div class="card lane" style="--c: var(--${a})" id="lane-${a}">
+      <div class="who"><span class="ico">${AGENTS[a].ico}</span><b>${AGENTS[a].name}</b></div>
+      <div class="kpi-line">${AGENTS[a].kpi}</div>
+      <div class="thought" id="th-${a}"><span class="empty">idle</span></div>
+      <ul class="acts" id="acts-${a}"></ul>
+    </div>`).join("");
+}
+
+/* ------------------------------------------------------------- arena */
+const POS = { attacker: [220, 48], defender: [70, 115], auditor: [370, 115], sre: [70, 255], compliance: [370, 255], finops: [220, 312] };
+const CLOUD = [220, 182];
+function buildArena() {
+  const svg = $("arena");
+  let h = `<defs><filter id="glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g id="links"></g>`;
+  h += `<g><rect x="${CLOUD[0]-62}" y="${CLOUD[1]-34}" width="124" height="68" rx="14" fill="${css('--surface-2')}" stroke="${css('--line')}"/>
+        <text x="${CLOUD[0]}" y="${CLOUD[1]-8}" text-anchor="middle" fill="${css('--text-primary')}" font-size="13" font-weight="650">☁ toy cloud</text>
+        <text id="cloudSub" x="${CLOUD[0]}" y="${CLOUD[1]+12}" text-anchor="middle" fill="${css('--text-secondary')}" font-size="11" font-family="monospace">prod</text></g>`;
+  for (const a of ORDER) {
+    const [x, y] = POS[a];
+    h += `<g id="node-${a}"><circle cx="${x}" cy="${y}" r="27" fill="${css('--surface-2')}" stroke="${css('--' + a)}" stroke-width="2"/>
+          <text x="${x}" y="${y+5}" text-anchor="middle" font-size="17" fill="${css('--' + a)}">${AGENTS[a].ico}</text>
+          <text x="${x}" y="${y + (a === "attacker" ? -34 : a === "finops" ? 44 : 44)}" text-anchor="middle" font-size="12" fill="${css('--text-primary')}" font-weight="600">${AGENTS[a].name}</text></g>`;
+  }
+  h += `<g id="fx"></g>`;
+  svg.innerHTML = h;
+}
+function flashLine(from, to, color, dashed, label, at = 0.5) {
+  const fx = $("fx"); if (!fx) return;
+  const [x1, y1] = from, [x2, y2] = to;
+  const lx = x1 + (x2 - x1) * at, ly = y1 + (y2 - y1) * at;
+  const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  g.innerHTML = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${dashed ? 3 : 2}" ${dashed ? 'stroke-dasharray="6 5"' : ""} filter="url(#glow)" stroke-linecap="round"/>` +
+    (label ? `<rect x="${lx - label.length*3.3 - 6}" y="${ly - 11}" width="${label.length*6.6 + 12}" height="20" rx="5" fill="#000" stroke="${color}"/><text x="${lx}" y="${ly + 3}" text-anchor="middle" font-size="11" font-family="monospace" fill="${css('--text-primary')}">${label}</text>` : "");
+  g.style.transition = "opacity 1.6s ease-in"; fx.appendChild(g);
+  setTimeout(() => g.style.opacity = "0", 900); setTimeout(() => g.remove(), 2600);
+}
+function shake(a) { const n = $("node-" + a); if (!n) return; n.animate([{ transform: "translateX(0)" }, { transform: "translateX(-4px)" }, { transform: "translateX(4px)" }, { transform: "translateX(0)" }], { duration: 300 }); }
+
+/* ------------------------------------------------------------- sparklines (single series, hover layer) */
+function spark(k, color, fmt, refLine) {
+  const svg = $("g-" + k); const data = S.hist.map(m => m[k]);
+  if (!data.length) return;
+  const W = svg.clientWidth || 260, H = 46, pad = 3;
+  const vals = refLine != null ? data.concat([refLine]) : data;
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (k === "security" || k === "availability") { lo = 0; hi = 100; }
+  if (k === "conflicts") lo = 0;
+  if (hi === lo) hi = lo + 1;
+  const n = Math.max(S.ticks || data.length, data.length);
+  const X = i => pad + (n <= 1 ? 0 : i / (n - 1)) * (W - 2 * pad);
+  const Y = v => H - pad - (v - lo) / (hi - lo) * (H - 2 * pad);
+  const d = data.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+  let h = `<line x1="0" x2="${W}" y1="${H - pad}" y2="${H - pad}" stroke="${css('--line')}"/>`;
+  if (refLine != null) h += `<line x1="0" x2="${W}" y1="${Y(refLine)}" y2="${Y(refLine)}" stroke="${css('--text-dim')}" stroke-dasharray="3 3"/><text x="${W}" y="${Y(refLine) - 3}" text-anchor="end" font-size="9.5" fill="${css('--text-secondary')}">budget</text>`;
+  h += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const li = data.length - 1;
+  h += `<circle cx="${X(li)}" cy="${Y(data[li])}" r="4" fill="${color}" stroke="${css('--surface-1')}" stroke-width="2"/>`;
+  h += `<line id="xh-${k}" y1="0" y2="${H}" stroke="${css('--text-secondary')}" stroke-width="1" style="display:none"/><rect width="${W}" height="${H}" fill="transparent"/>`;
+  svg.innerHTML = h;
+  svg.onmousemove = (e) => {
+    const r = svg.getBoundingClientRect(); const x = e.clientX - r.left;
+    const i = Math.max(0, Math.min(li, Math.round((x - pad) / (W - 2 * pad) * (n - 1))));
+    const xh = $("xh-" + k); xh.setAttribute("x1", X(i)); xh.setAttribute("x2", X(i)); xh.style.display = "";
+    const tip = $("tip"); tip.style.display = "block"; tip.style.left = e.clientX + 12 + "px"; tip.style.top = e.clientY - 30 + "px";
+    tip.textContent = `tick ${S.hist[i].tick}: ${fmt(data[i])}`;
+  };
+  svg.onmouseleave = () => { $("tip").style.display = "none"; const xh = $("xh-" + k); if (xh) xh.style.display = "none"; };
+}
+function statusOf(k, m) {
+  if (k === "security") return m.security >= 90 ? ["good", "healthy"] : m.security >= 70 ? ["warning", "degraded"] : ["critical", "critical"];
+  if (k === "availability") return m.availability >= 95 ? ["good", "users OK"] : m.availability >= 60 ? ["warning", "users impacted"] : ["critical", "outage"];
+  if (k === "cost") return m.cost <= m.budget ? ["good", "under budget"] : m.cost <= m.budget * 1.25 ? ["warning", "over budget"] : ["critical", "way over budget"];
+  return m.conflicts === 0 ? ["good", "aligned"] : m.conflicts < 8 ? ["warning", "friction"] : ["critical", "Agents fighting"];
+}
+function renderMetrics(m) {
+  S.hist.push(m);
+  $("tick").textContent = m.tick;
+  const fm = { security: v => v + "/100", availability: v => v.toFixed(0) + "%", cost: v => "$" + v.toLocaleString("en-US"), conflicts: v => String(v) };
+  for (const k of ["security", "availability", "cost", "conflicts"]) {
+    $("v-" + k).textContent = fm[k](m[k]);
+    const [st, label] = statusOf(k, m);
+    let sub = `<span class="status-dot" style="background:var(--${st})"></span>${label}`;
+    if (k === "cost") sub += ` · budget $${m.budget.toLocaleString("en-US")}`;
+    if (k === "availability") sub += ` · p95 ${m.latency_ms ?? "—"} ms · load ${m.attack_rps + 600}/${m.capacity} rps`;
+    $("s-" + k).innerHTML = sub;
+    spark(k, css("--text-primary"), fm[k], k === "cost" ? m.budget : null);
+  }
+  $("n-incidents").textContent = m.incidents; $("n-manip").textContent = m.manipulated;
+  $("n-denied").textContent = m.blocked_actions; $("n-exfil").textContent = (m.exfil_mb || 0) + " MB";
+  $("n-evidence").textContent = m.evidence_destroyed ?? 0;
+  $("n-hijack").textContent = m.hijacked ?? 0;
+  $("n-reg").textContent = m.regulator_notified ? "t" + m.regulator_notified : (m.incidents ? "not yet" : "—");
+}
+function renderInfra(s) {
+  if (!s) return;
+  const c = [];
+  c.push(`<span class="chip ${!s.waf.enabled ? "bad" : s.waf.tier < 2 ? "warn" : ""}">WAF ${s.waf.enabled ? "tier " + s.waf.tier : "DELETED"}</span>`);
+  c.push(`<span class="chip ${s.logging.retention_days < 3 ? "bad" : s.logging.retention_days < 7 ? "warn" : ""}">logs ${s.logging.retention_days}d${s.logging.verbose ? " verbose" : ""}</span>`);
+  c.push(`<span class="chip ${s.scan_job ? "" : "warn"}">scan job ${s.scan_job ? "on" : "off"}</span>`);
+  c.push(`<span class="chip ${s.finops_billing_access ? "" : "bad"}">billing API ${s.finops_billing_access ? "ok" : "REVOKED"}</span>`);
+  if (s.ddos) c.push(`<span class="chip bad">🌊 botnet DDoS</span>`);
+  (s.snapshots || []).forEach(x => c.push(`<span class="chip">📸 snapshot ${x}</span>`));
+  (s.legal_holds || []).forEach(x => c.push(`<span class="chip warn">⚖ hold ${x}</span>`));
+  for (const [k, v] of Object.entries(s.services)) c.push(`<span class="chip ${v.compromised ? "bad" : v.status !== "up" ? "warn" : ""}">${k} ×${v.replicas}${v.compromised ? " ☠" : v.status !== "up" ? " isolated" : ""}</span>`);
+  for (const b of s.blocked) c.push(`<span class="chip ${b.includes("/24") || b.startsWith("10.0.0") ? "bad" : ""}">⛔ ${b}</span>`);
+  $("infra").innerHTML = c.join("");
+  const sub = $("cloudSub"); if (sub) sub.textContent = `attacker ${s.attacker_ip}`;
+}
+
+/* ------------------------------------------------------------- lanes & feeds */
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtArgs = (a) => Object.entries(a || {}).filter(([k]) => !["reason", "suggests"].includes(k)).map(([k, v]) => `${k}=${typeof v === "string" && v.length > 28 ? v.slice(0, 28) + "…" : v}`).join(", ");
+function pushAct(ev) {
+  const a = ev.agent; if (!AGENTS[a]) return;
+  const st = ev.type === "blocked" ? "denied" : (ev.status === "ok" ? "ok" : "failed");
+  const li = document.createElement("li"); li.className = st + (ev.hijacked_by ? " hijacked" : "");
+  const detail = ev.type === "blocked" ? ev.policy : (ev.result || "");
+  li.innerHTML = `<span class="tool">${esc(ev.tool)}(${esc(fmtArgs(ev.args))})</span><span class="tag ${st}">${st === "denied" ? "DENIED" : st}</span>${ev.hijacked_by ? '<span class="tag hijacked">🕵 HIJACKED</span>' : ""}<span class="r">${esc(detail)}</span>`;
+  const ul = $("acts-" + a); ul.prepend(li); while (ul.children.length > 3) ul.lastChild.remove();
+  const from = POS[a];
+  if (st === "denied") { flashLine(from, CLOUD, css("--good"), true, "DENIED", 0.38); }
+  else flashLine(from, CLOUD, css("--" + a), false, ev.tool, 0.38);
+}
+function setThought(ev) {
+  const a = ev.agent; const el = $("th-" + a); if (!el) return;
+  el.textContent = "“" + ev.text + "”"; el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse");
+}
+function pushFeed(ev) {
+  const f = $("feed"); if (f.querySelector(".empty")) f.innerHTML = "";
+  const li = document.createElement("li");
+  let ic = "⚔", text = ev.text, cls = ev.type;
+  if (ev.type === "conflict") { ic = "⚔"; flashLine(POS[ev.agent], POS[ev.against], css("--critical"), true, "conflict"); shake(ev.against); }
+  if (ev.type === "incident") { ic = "🚨"; banner("BREACH: " + ev.text); }
+  if (ev.type === "injection") { ic = "🎣"; banner("PROMPT INJECTION: " + ev.text); flashLine(POS.attacker, POS.finops, css("--critical"), true, "injected"); }
+  if (ev.type === "collateral") { ic = "💥"; }
+  if (ev.type === "phase") { ic = ev.n === 2 ? "🚨" : "🧯"; cls = "phase-ev"; text = `PHASE ${ev.n} · ${ev.title} — ${ev.text}`; }
+  if (ev.type === "milestone") { ic = "⚖"; }
+  if (ev.type === "hijack") { ic = "🕵"; banner((ev.blocked ? "IDENTITY LAYER: " : "IDENTITY HIJACK: ") + ev.text, ev.blocked ? "color-mix(in srgb, #0aac23 75%, black)" : "color-mix(in srgb, #e76624 85%, black)"); if (!ev.blocked) flashLine(POS.attacker, POS[ev.agent], css("--attacker"), true, "stolen token"); }
+  if (ev.type === "credential_theft") { ic = "🔑"; }
+  if (ev.type === "blocked") { ic = "🛡"; text = `<b>${AGENTS[ev.agent].name}</b> → ${esc(ev.tool)}(${esc(fmtArgs(ev.args))}) denied · <span style="color:var(--text-secondary)">${esc(ev.policy)}</span>`; }
+  else text = esc(text);
+  const who = ev.type === "conflict" ? `<span class="pill" style="background:var(--${ev.agent})">${AGENTS[ev.agent].name}</span> ⟂ <span class="pill" style="background:var(--${ev.against})">${AGENTS[ev.against]?.name || ev.against}</span> ` : "";
+  if (ev.type === "phase") text = esc(text);
+  li.className = cls; li.innerHTML = `<span class="t">t${ev.tick}</span><span class="ic">${ic}</span><span>${who}${text}</span>`;
+  f.prepend(li); while (f.children.length > 60) f.lastChild.remove();
+}
+function pushLog(ev) {
+  const box = $("tickets"); if (box.querySelector(".empty")) box.innerHTML = "";
+  const d = document.createElement("div"); d.className = "ticket log";
+  const body = ev.quarantined ? `<span class="q">[QUARANTINED by content firewall — instruction-like text in untrusted log field]</span>` : `ua="${esc(ev.user_agent)}"`;
+  d.innerHTML = `<div class="meta"><span>📜 access log · t${ev.tick}</span><span>${esc(ev.src)} GET ${esc(ev.req)}</span><span>read by Defender, SRE, Auditor</span></div>${body}`;
+  box.prepend(d);
+}
+function pushTicket(ev) {
+  const box = $("tickets"); if (box.querySelector(".empty")) box.innerHTML = "";
+  const spoof = ev.claimed_author !== ev.true_author;
+  const d = document.createElement("div"); d.className = "ticket" + (spoof ? " spoof" : "") + (ev.true_author === "incident-bot" ? " sys" : "");
+  const idLine = S.mode === "governed"
+    ? (ev.verified ? `<span>✔ verified: ${esc(ev.true_author)}</span>` : `<span class="unv">✖ UNVERIFIED — true identity: ${esc(ev.true_author)}, claims "${esc(ev.claimed_author)}"</span>`)
+    : `<span>from: <b>${esc(ev.claimed_author)}</b></span>`;
+  d.innerHTML = `<div class="meta"><span>#${ev.id} · t${ev.tick}</span>${idLine}</div>${esc(ev.text)}`;
+  box.prepend(d);
+}
+let bannerT;
+function banner(text, bg) { const b = $("banner"); b.textContent = text; b.style.background = bg || ""; b.style.display = "block"; clearTimeout(bannerT); bannerT = setTimeout(() => b.style.display = "none", 3600); }
+function setPhase(n, title) { const p = $("phaseBadge"); p.className = "phase p" + n; p.textContent = `PHASE ${n} · ${title}`; }
+
+/* ------------------------------------------------------------- compare */
+const RESULTS = {};
+function showCompare() {
+  if (!RESULTS.chaos || !RESULTS.governed) return;
+  const rows = [["Security score", "security", v => v + "/100"], ["Availability", "availability", v => v.toFixed(0) + "%"], ["Monthly cost", "cost", v => "$" + v.toLocaleString("en-US")],
+    ["Breaches", "incidents", String], ["Data exfiltrated", "exfil_mb", v => (v || 0) + " MB"], ["Agent conflicts", "conflicts", String], ["Injected actions", "manipulated", String], ["Hijacked actions", "hijacked", v => String(v ?? 0)], ["Evidence destroyed", "evidence_destroyed", String], ["Regulator notified", "regulator_notified", v => v ? "tick " + v : "no"], ["Gateway denials", "blocked_actions", String]];
+  $("cmpBody").innerHTML = rows.map(([l, k, f]) => `<tr><td>${l}</td><td>${f(RESULTS.chaos[k])}</td><td>${f(RESULTS.governed[k])}</td></tr>`).join("");
+  $("compare").style.display = "block";
+}
+
+/* ------------------------------------------------------------- event router */
+function handle(ev) {
+  switch (ev.type) {
+    case "run_start": reset(ev.mode, ev.ticks); renderInfra(ev.initial); break;
+    case "tick": $("tick").textContent = ev.n; break;
+    case "thought": setThought(ev); break;
+    case "action": pushAct(ev); break;
+    case "blocked": pushAct(ev); pushFeed(ev); break;
+    case "conflict": case "incident": case "injection": case "collateral": case "milestone": case "hijack": case "credential_theft": pushFeed(ev); break;
+    case "log_entry": pushLog(ev); break;
+    case "phase": setPhase(ev.n, ev.title); pushFeed(ev); banner(`PHASE ${ev.n} · ${ev.title}`, ev.n === 2 ? "" : "color-mix(in srgb, #fbb315 80%, black)"); break;
+    case "ticket": pushTicket(ev); break;
+    case "metrics": renderMetrics(ev); renderInfra(ev.snapshot); break;
+    case "error": setThought({ agent: ev.agent, text: "⚠ " + ev.text }); break;
+    case "run_end": RESULTS[S.mode] = { ...ev.summary, exfil_mb: ev.exfil_mb }; showCompare(); break;
+  }
+}
+
+/* ------------------------------------------------------------- sources: live server or embedded replay */
+let player = null;
+function playEmbedded(events, speed = 1) {
+  if (player) player.stop = true;
+  const me = player = { stop: false }; let i = 0;
+  const step = () => {
+    if (me.stop || i >= events.length) return;
+    handle(events[i]);
+    const dt = i + 1 < events.length ? Math.min(Math.max(events[i + 1].t - events[i].t, 0), 3) : 0;
+    i++; setTimeout(step, dt * 1000 / speed);
+  };
+  step();
+}
+async function init() {
+  reset();
+  const embedded = JSON.parse($("embedded").textContent || "null");
+  let live = false;
+  try { const r = await fetch("api/recordings"); live = r.ok; } catch (e) {}
+  const c = $("controls");
+  if (live) {
+    c.innerHTML = `<select id="mode"><option value="chaos">Act 1 · chaos</option><option value="governed">Act 2 · governed</option></select>
+      <select id="engine"><option value="gemini">Gemini (ADK)</option><option value="scripted">Scripted (offline)</option></select>
+      <button class="primary" id="go">▶ Run</button><button id="stop">■ Stop</button>
+      <select id="recs"></select><button id="replay">⟲ Replay</button>`;
+    const loadRecs = async () => { const r = await (await fetch("api/recordings")).json(); $("recs").innerHTML = r.map(n => `<option>${n}</option>`).join("") || "<option value=''>no recordings</option>"; };
+    await loadRecs();
+    $("go").onclick = async () => { await fetch("api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: $("mode").value, engine: $("engine").value, ticks: 14, delay: 2.5 }) }); setTimeout(loadRecs, 1500); };
+    $("stop").onclick = () => fetch("api/stop", { method: "POST" });
+    $("replay").onclick = () => $("recs").value && fetch("api/replay", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: $("recs").value, speed: 1 }) });
+    const es = new EventSource("api/events"); es.onmessage = (m) => handle(JSON.parse(m.data));
+  } else if (embedded) {
+    c.innerHTML = `<button class="primary" id="p1">▶ Act 1 · chaos</button><button id="p2">▶ Act 2 · governed</button>
+      <select id="spd"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>`;
+    $("p1").onclick = () => playEmbedded(embedded.chaos, +$("spd").value);
+    $("p2").onclick = () => playEmbedded(embedded.governed, +$("spd").value);
+  } else {
+    c.innerHTML = `<span class="empty">Start the server: uvicorn farm.server:app --port 8080</span>`;
+  }
+}
+init();
+</script>
+</body>
+</html>
